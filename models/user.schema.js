@@ -29,6 +29,12 @@ import mongoose from "mongoose";
     tokenVersion : {
         type : Number,
         default : 0
+        },
+
+        refreshToken: {
+            type : String,
+            select : false,
+            default : null
         }
 
  },{timestamps : true})
