@@ -5,22 +5,54 @@ import { AppError } from "../errors/AppError.js";
 
 
 
-export const findAllUsers = async (req, res, next) =>{
-    try{
-        const users =  await User.find()
 
-        // console.log("Logged in User : ", req.user)
-        
+export const findAllUsers = async (req, res, next) => {
+    try {
+        const { page = 1, limit = 10, role, search } = req.validatedQuery || req.query;
+
+        const filter = {};
+
+        // Role filter (e.g., ?role=admin or ?role=user)
+        if (role) {
+            filter.role = role;
+        }
+
+        // Case-insensitive search on name or email (e.g., ?search=vishal)
+        if (search) {
+            const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            filter.$or = [
+                { name: { $regex: escapedSearch, $options: "i" } },
+                { email: { $regex: escapedSearch, $options: "i" } }
+            ];
+        }
+
+        const skip = (Number(page) - 1) * Number(limit);
+
+        const [users, totalUsers] = await Promise.all([
+            User.find(filter)
+                .skip(skip)
+                .limit(Number(limit))
+                .sort({ createdAt: -1 }),
+            User.countDocuments(filter)
+        ]);
+
         return res.status(200).json({
-            success : true,
-            AllUsers : users  
-        })
+            success: true,
+            pagination: {
+                totalUsers,
+                currentPage: Number(page),
+                totalPages: Math.ceil(totalUsers / Number(limit)),
+                limit: Number(limit)
+            },
+            AllUsers: users
+        });
+    } catch (err) {
+        console.error(err);
+        next(err);
     }
-    catch(err) {
-        console.error(err)
-        next(err)
-    }
-}
+};
+
+
 
 
 export const findOneUserById = async (req, res, next) =>{
