@@ -1,26 +1,27 @@
 # User Management & Authentication/Authorization REST API
 
-A secure backend REST API built with **Node.js, Express.js, MongoDB, and Mongoose**, deployed on Render with MongoDB Atlas. It demonstrates JWT authentication, role-based and ownership-based authorization, request validation, security hardening, automated admin seeding, and token invalidation on password change.
+A secure, production-ready backend REST API built with **Node.js, Express.js (v5), MongoDB, and Mongoose**, deployed on Render with MongoDB Atlas. It implements dual-token JWT authentication (Access + Refresh Token rotation), logout session revocation, role-based and ownership-based authorization, query pagination/search/filtering, schema validation, security hardening, and automated admin seeding.
 
 - **Live API**: [https://node-js-user-management-api.onrender.com](https://node-js-user-management-api.onrender.com)
 - **GitHub Repository**: [Vishal-Maht0/node.js-user-management-api](https://github.com/Vishal-Maht0/node.js-user-management-api)
 
-> **Note:** The live API runs on Render's free tier. The instance sleeps after a period of inactivity, so the **first request may take around a minute**. Later requests are fast.
+> **Note:** The live API runs on Render's free tier. The instance sleeps after a period of inactivity, so the **first request may take around 30–50 seconds**. Subsequent requests are fast.
 
 ---
 
 ## 🚀 Features
 
-- **User Authentication**: Secure registration and login endpoints.
-- **Password Hashing**: Passwords are stored as `bcrypt` hashes, never in plain text.
-- **JWT Authorization**: Token-based authentication using Bearer headers.
-- **Token Invalidation**: Old JWTs stop working after a password change, using a `tokenVersion` check.
-- **Role-Based Authorization**: Admin-only routes (for example, fetching all users or deleting a user).
+- **Dual-Token Authentication**: Issues short-lived **Access Tokens (15m)** and long-lived **Refresh Tokens (7d)** on login.
+- **Refresh Token Rotation**: `POST /api/auth/refresh` issues a fresh token pair and invalidates the previous refresh token.
+- **Session Logout & Token Invalidation**: `POST /api/auth/logout` and password changes clear stored refresh tokens and increment `tokenVersion`, immediately revoking active access tokens.
+- **Password Hashing**: Passwords are stored as `bcrypt` hashes (10 salt rounds), never in plain text.
+- **Role-Based Authorization (RBAC)**: Admin-only routes (e.g., listing or deleting users).
 - **Ownership Authorization**: Normal users can only access or modify their own profile data.
-- **Request Validation**: Schema-based validation with `Joi` (field whitelisting, empty update payloads rejected, unknown fields stripped).
-- **Security Hardening**: Secure HTTP headers with `Helmet` and rate limiting on authentication routes with `express-rate-limit`.
-- **Automated Admin Seeding**: A script creates the first admin user for fresh environments without manual database work.
-- **Centralized Error Handling**: One error middleware and a custom `AppError` class for consistent error responses.
+- **Pagination, Search & Filtering**: `GET /api/users` supports page-based pagination (`page`, `limit`), case-insensitive name/email search (`search`), and role filtering (`role`).
+- **Request Validation**: Schema-based validation with `Joi` for request bodies and query parameters (field whitelisting, empty payloads rejected, unknown fields stripped).
+- **Security Hardening**: Secure HTTP headers with `Helmet` and IP-based rate limiting on authentication routes with `express-rate-limit`.
+- **Automated Admin Seeding**: A CLI script creates the initial admin user for fresh environments without manual database edits.
+- **Centralized Error Handling**: Unified error middleware and a custom `AppError` class for consistent error responses.
 
 ---
 
@@ -31,14 +32,14 @@ A secure backend REST API built with **Node.js, Express.js, MongoDB, and Mongoos
 | **Node.js (v22+)** | JavaScript runtime |
 | **Express.js (v5)** | Web framework |
 | **MongoDB & Mongoose** | NoSQL database and ODM |
-| **JSON Web Tokens (JWT)** | Stateless authentication |
+| **JSON Web Tokens (JWT)** | Access & Refresh token authentication |
 | **bcrypt** | Password hashing and verification |
-| **Joi** | Request validation |
+| **Joi** | Body and query parameter validation |
 | **Helmet** | HTTP security headers |
 | **express-rate-limit** | Brute-force and rate-limiting protection |
 | **dotenv** | Environment variable management |
 | **Render & MongoDB Atlas** | Cloud hosting and cloud database |
-| **Postman** | API testing |
+| **Postman** | End-to-end API testing |
 
 ---
 
@@ -99,7 +100,8 @@ Copy `.env.example` to `.env` and add your own values. **Never commit `.env` to 
 |---|---|
 | `PORT` | Server port (defaults to 5000) |
 | `MONGODB_URL` | MongoDB connection string |
-| `JWT_SECRET` | Long random secret used to sign JWTs |
+| `JWT_SECRET` | Secret key used to sign short-lived Access Tokens |
+| `JWT_REFRESH_SECRET` | Secret key used to sign long-lived Refresh Tokens |
 | `SEED_ADMIN_NAME` | Name of the admin created by the seed script |
 | `SEED_ADMIN_EMAIL` | Email of the admin created by the seed script |
 | `SEED_ADMIN_PASSWORD` | Password of the admin (minimum 8 characters) |
@@ -119,40 +121,43 @@ Registration creates normal users. To create the first admin, set the `SEED_ADMI
 node scripts/seedAdmin.js
 ```
 
-The script hashes the password with bcrypt and refuses to run if an admin already exists or if the email is already registered. To seed a deployed database, run the script locally with `MONGODB_URL` pointing to that database.
+The script hashes the password with `bcrypt` and refuses to run if an admin already exists or if the email is already registered.
 
 ---
 
 ## 📡 API Endpoints
 
-Base URL: `https://node-js-user-management-api.onrender.com`
+Base URL: `[https://node-js-user-management-api.onrender.com](https://node-js-user-management-api.onrender.com)`
 
 ### Auth Routes (`/api/auth`)
 
 | Method | Endpoint | Access | Description |
 |---|---|---|---|
 | POST | `/api/auth/register` | Public | Register a new user |
-| POST | `/api/auth/login` | Public | Log in and receive a JWT |
-| PATCH | `/api/auth/change-password` | Logged-in user | Change password (old tokens become invalid) |
+| POST | `/api/auth/login` | Public | Log in and receive `accessToken` + `refreshToken` |
+| POST | `/api/auth/refresh` | Public | Rotate refresh token and issue a new `accessToken` |
+| POST | `/api/auth/logout` | Logged-in user | Revoke refresh token and invalidate current access token |
+| PATCH | `/api/auth/change-password` | Logged-in user | Change password and invalidate all existing tokens |
 
 ### User Routes (`/api/users`)
 
 | Method | Endpoint | Access | Description |
 |---|---|---|---|
-| GET | `/api/users` | Admin only | Get all users |
+| GET | `/api/users` | Admin only | Get paginated, searchable, and filtered list of users |
 | GET | `/api/users/:id` | Owner or admin | Get one user by ID |
-| PATCH | `/api/users/:id` | Owner or admin | Update allowed fields of a user |
+| PATCH | `/api/users/:id` | Owner or admin | Update allowed fields (`name`, `email`) of a user |
 | DELETE | `/api/users/:id` | Admin only | Delete a user |
 
+#### Query Parameters for `GET /api/users`
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `page` | Integer (greater than or equal to 1) | `1` | Page number to retrieve |
+| `limit` | Integer (`1–50`) | `10` | Number of records per page |
+| `role` | String (`user` or `admin`) | — | Filter users by role |
+| `search` | String | — | Case-insensitive partial match on `name` or `email` |
+
 ### Example Requests
-
-**Register**
-
-```bash
-curl -X POST https://node-js-user-management-api.onrender.com/api/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{"name": "Test User", "email": "test@example.com", "password": "Test@12345"}'
-```
 
 **Login**
 
@@ -162,29 +167,44 @@ curl -X POST https://node-js-user-management-api.onrender.com/api/auth/login \
   -d '{"email": "test@example.com", "password": "Test@12345"}'
 ```
 
-The response contains a JWT. Send it in the `Authorization` header on protected routes:
+**Refresh Access Token**
 
 ```bash
-curl https://node-js-user-management-api.onrender.com/api/users/<user_id> \
-  -H "Authorization: Bearer <your_jwt_token>"
+curl -X POST https://node-js-user-management-api.onrender.com/api/auth/refresh \
+  -H "Content-Type: application/json" \
+  -d '{"refreshToken": "<your_refresh_token>"}'
+```
+
+**Paginated & Filtered User Search (Admin)**
+
+```bash
+curl "https://node-js-user-management-api.onrender.com/api/users?page=1&limit=5&role=user&search=vishal" \
+  -H "Authorization: Bearer <your_access_token>"
+```
+
+**Logout**
+
+```bash
+curl -X POST https://node-js-user-management-api.onrender.com/api/auth/logout \
+  -H "Authorization: Bearer <your_access_token>"
 ```
 
 ---
 
 ## 🔐 How Authentication Works
 
-1. The user registers, and the password is stored as a bcrypt hash.
-2. On login, the password is verified with `bcrypt.compare()` and the server issues a signed JWT (expires in 1 day).
-3. For protected routes, the client sends `Authorization: Bearer <token>`.
-4. The auth middleware verifies the token, checks that its `tokenVersion` matches the user's current version in the database, and attaches the user details to `req.user`.
-5. Role and ownership middlewares then decide whether the request is allowed.
-6. When a user changes their password, `tokenVersion` increases by one, so every token issued earlier is rejected with `401`.
+1. On registration, the password is hashed with `bcrypt` before saving to MongoDB.
+2. On login, credentials are verified and the server issues a short-lived `accessToken` (15 minutes) and a long-lived `refreshToken` (7 days, stored in the database).
+3. For protected routes, the client sends `Authorization: Bearer <accessToken>`.
+4. The auth middleware verifies the token signature, checks that `tokenVersion` matches the user's current version in MongoDB, and attaches user details to `req.user`.
+5. When `accessToken` expires, the client calls `POST /api/auth/refresh` with `refreshToken` to receive a rotated token pair without re-entering credentials.
+6. On **logout** or **password change**, `refreshToken` is cleared (`null`) and `tokenVersion` increments by `1`, immediately invalidating any active access tokens (`401`).
 
 ---
 
 ## ⚠️ Error Responses
 
-All errors use the same JSON format:
+All errors follow a consistent JSON structure:
 
 ```json
 {
@@ -195,34 +215,34 @@ All errors use the same JSON format:
 
 | Status | Meaning |
 |---|---|
-| 400 | Invalid input (validation error) |
+| 400 | Invalid input or query parameter (Joi validation error) |
 | 401 | Missing, invalid, expired, or revoked token; wrong credentials |
-| 403 | Authenticated but not allowed (wrong role or not the owner) |
+| 403 | Authenticated but not authorized (wrong role or not the resource owner) |
 | 404 | Resource or route not found |
 | 409 | Conflict, such as an email that is already registered |
-| 429 | Too many requests (rate limit) |
-| 500 | Unexpected server error (internal details are not exposed) |
+| 429 | Too many requests (rate limit exceeded) |
+| 500 | Unexpected server error (internal stack details are hidden) |
 
 ---
 
 ## 🧪 Testing
 
-The API has been tested manually with Postman, covering:
+The API has been verified end-to-end using Postman across local and Render production environments:
 
-- Registration and login (valid and invalid data)
-- Protected routes with a valid token, no token, and an invalid or expired token
-- Role-based access (admin-only routes)
-- Ownership checks (a user accessing another user's data)
-- Token invalidation after a password change (old token returns `401`, new token works)
+- User registration, login, and dual-token issuance (`accessToken` & `refreshToken`)
+- Refresh token rotation and rejection of reused/revoked refresh tokens (`401`)
+- Immediate access token invalidation upon logout and password change (`tokenVersion` check)
+- Admin-only pagination, case-insensitive search, and role filtering on `GET /api/users`
+- Role-based access control (RBAC) and ownership authorization checks (`403`)
+- Brute-force rate-limiting behavior (`429`)
 
 ---
 
 ## 🔮 Future Improvements
 
-- Automated tests with Vitest and Supertest
-- Refresh tokens
-- Pagination and filtering for list endpoints
-- API documentation with Swagger/OpenAPI
+- Tool-calling AI Agent integration to interact with API endpoints via natural language
+- Automated integration testing with Vitest and Supertest
+- Interactive API documentation with Swagger / OpenAPI
 
 ---
 
